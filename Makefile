@@ -103,3 +103,7 @@ activate:
 clean:
 	rm -rf .venv
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+
+# No linter is configured here: syntax errors and undefined names only (this is what CI runs).
+lint:
+	uvx ruff check --select E9,F63,F7,F82 app tests

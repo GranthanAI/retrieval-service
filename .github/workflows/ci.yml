@@ -1,0 +1,17 @@
+name: ci
+on: [push, pull_request]
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync --python 3.12
+      - name: Lint (no linter is configured in this repo: syntax errors and undefined names only)
+        run: uvx ruff check --select E9,F63,F7,F82 app tests
+      - name: Unit tests (tests/integration needs Kafka, Milvus, OpenSearch and Postgres; live_milvus tests need the dev Milvus)
+        run: uv run pytest -q tests/unit -m "not live_milvus"
+      - run: docker build -t retrieval-service .
