@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.sentry import capture_consumer_error
 from app.delete import delete_service
 from app.events.payloads import FileDeletedEvent
 from app.events.topics import FILE_DELETED
@@ -58,8 +59,9 @@ async def run_file_deleted_consumer(session_factory: async_sessionmaker, stop_ev
                 for record in records:
                     try:
                         await handle_message(session_factory, record.value)
-                    except Exception:
+                    except Exception as exc:
                         logger.exception("file_deleted_consumer.message_failed")
+                        capture_consumer_error(exc, (record.topic, record.partition, record.offset))  # once per event
                     finally:
                         structlog.contextvars.clear_contextvars()
     finally:

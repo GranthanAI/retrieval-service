@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.sentry import capture_consumer_error
 from app.events.ingestion_pool import BoundedIngestionPool
 from app.events.payloads import FileProcessingRetryEvent
 from app.events.topics import FILE_PROCESSING_RETRY
@@ -77,8 +78,9 @@ async def run_file_processing_retry_consumer(
                 for record in records:
                     try:
                         await handle_message(session_factory, pool, record.value)
-                    except Exception:
+                    except Exception as exc:
                         logger.exception("file_processing_retry_consumer.message_failed")
+                        capture_consumer_error(exc, (record.topic, record.partition, record.offset))  # once per event
                     finally:
                         structlog.contextvars.clear_contextvars()
     finally:

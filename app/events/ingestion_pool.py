@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.clients.embedding_client import EmbeddingClient
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.sentry import capture_consumer_error
 from app.ingestion.orchestrator import run as run_orchestrator
 
 logger = get_logger(__name__)
@@ -61,9 +62,10 @@ class BoundedIngestionPool:
             document_id, content_version = item
             try:
                 await run_orchestrator(self._session_factory, document_id, content_version, self._embedding_client)
-            except Exception:
+            except Exception as exc:
                 logger.exception(
                     "ingestion_pool.orchestrator_failed", document_id=str(document_id), content_version=content_version
                 )
+                capture_consumer_error(exc, ("ingestion", str(document_id), content_version))  # once per document version
             finally:
                 self._queue.task_done()

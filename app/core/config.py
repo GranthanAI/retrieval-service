@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     # --- Service identity ---
     SERVICE_NAME: str = "retrieval-service"
     ENVIRONMENT: str = "development"
+    # Error reporting: nothing is sent without a DSN. SENTRY_ENVIRONMENT defaults to ENVIRONMENT; SENTRY_RELEASE is the git sha.
+    SENTRY_DSN: str = ""
+    SENTRY_ENVIRONMENT: str = ""
+    SENTRY_RELEASE: str = ""
     DEPLOYMENT_MODE: str = "api"  # "api" | "worker" | "all" — see LLD §9, drives lifespan.py's branch
 
     # --- gRPC server (DEPLOYMENT_MODE in {api, all}) ---
