@@ -3,6 +3,7 @@ import asyncio
 from pymilvus import MilvusClient
 
 from app.core.config import settings
+from app.core.exceptions import IndexMappingError
 from app.models.chunk_record import ChunkRecord
 from app.stores import generations
 from app.stores.generations import GenerationInfo
@@ -215,6 +216,25 @@ class MilvusRepository:
             return {row["chunk_id"]: row["embedding"] for row in rows}
 
         return await asyncio.to_thread(_query)
+
+    async def verify_dimension(self) -> None:
+        """Raises IndexMappingError when the active collection exists with another vector size than the active generation's model."""
+        info = generations.current()
+        expected = generations.expected_embedding()[1]
+
+        def _stored() -> int | None:
+            client = _get_client()
+            if not client.has_collection(info.milvus_collection):
+                return None
+            fields = client.describe_collection(info.milvus_collection)["fields"]
+            return next((int(f["params"]["dim"]) for f in fields if f["name"] == "embedding"), None)
+
+        stored = await asyncio.to_thread(_stored)
+        if stored is not None and stored != expected:
+            raise IndexMappingError(
+                f"Milvus collection {info.milvus_collection!r} holds {stored}-dimension vectors but the embedding model is configured "
+                f"with {expected} (EMBEDDING_DIMENSION_EXPECTED, or the active generation). Never alter the collection: use a new "
+                "MILVUS_COLLECTION_NAME for an empty store, or build a new index generation (docs/configuration.md).")
 
     async def delete_by_document_id(self, document_id: str) -> None:
         """HLD §21 — deletes ALL content_versions for the document,

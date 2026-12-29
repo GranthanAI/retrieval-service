@@ -19,6 +19,8 @@ message EmbeddingResponse {
   string model = 1;
   int32 dimension = 2;
   repeated float embedding = 3;
+  // Additive: tokens billed by the provider for this call (0 = served from cache). Unset for local models.
+  optional int32 total_tokens = 4;
 }
 
 message BatchEmbeddingRequest {
@@ -29,6 +31,8 @@ message BatchEmbeddingResponse {
   string model = 1;
   int32 dimension = 2;
   repeated FloatVector embeddings = 3;
+  // Additive: tokens billed by the provider for the whole batch. Unset for local models.
+  optional int32 total_tokens = 4;
 }
 
 message FloatVector {

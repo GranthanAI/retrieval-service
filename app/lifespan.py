@@ -6,7 +6,7 @@ from fastapi import FastAPI
 
 from app.clients.embedding_client import EmbeddingClient
 from app.clients.file_service_client import FileServiceClient
-from app.core.config import settings
+from app.core.config import deadline_warnings, settings
 from app.core.exceptions import IndexMappingError, IndexMissingError
 from app.core.logging import get_logger
 from app.db.postgres import dispose_engine, get_engine
@@ -16,6 +16,7 @@ from app.events.consumers.file_processing_retry_consumer import run_file_process
 from app.events.consumers.file_uploaded_consumer import run_file_uploaded_consumer
 from app.events.ingestion_pool import BoundedIngestionPool
 from app.events.producers.processing_status_producer import start_producer, stop_producer
+from app.events import usage_events
 from app.grpc.retrieval_servicer import RetrievalServicer
 from app.grpc.server import start_server, stop_server
 from app.ingestion import build
@@ -41,6 +42,17 @@ async def _verify_opensearch_mapping() -> None:
         logger.warning("lifespan.opensearch_mapping_check_skipped", error=str(exc))
 
 
+async def _verify_milvus_dimension() -> None:
+    """Refuse to start when the active collection holds vectors of another size than the configured model produces. A missing
+    collection or an unreachable Milvus is not fatal (readiness and keyword-only search cover those)."""
+    try:
+        await MilvusRepository().verify_dimension()
+    except IndexMappingError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - unreachable, not misconfigured
+        logger.warning("lifespan.milvus_dimension_check_skipped", error=str(exc))
+
+
 async def _startup_api(app: FastAPI) -> None:
     """DEPLOYMENT_MODE=api branch (LLD §9): DB pool, gRPC server (Phase 9).
     Every real client `pipeline.run()` needs (embedding, File Service,
@@ -51,6 +63,9 @@ async def _startup_api(app: FastAPI) -> None:
     session_factory = get_session_factory()
     await refresh_once(session_factory)           # which generation is active (legacy generation 1 until one is registered)
     await _verify_opensearch_mapping()
+    await _verify_milvus_dimension()
+    for problem in deadline_warnings(settings):
+        logger.warning("lifespan.timeouts_do_not_nest", problem=problem)
     await asyncio.to_thread(tokens.warm)  # tokenizer for max_tokens/total_tokens: downloaded here, never inside a request
 
     embedding_client = EmbeddingClient()
@@ -84,6 +99,7 @@ async def _startup_worker(app: FastAPI) -> None:
     app.state.embedding_client = embedding_client
 
     await refresh_once(session_factory)
+    await _verify_milvus_dimension()
     try:
         await build.ensure_model_profile(embedding_client)    # model name check + the tokenizer chunker v2 sizes chunks with
     except Exception as exc:  # noqa: BLE001
@@ -159,5 +175,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await app.state.ingestion_pool.stop()
             await app.state.embedding_client.close()
             await stop_producer()
+        await usage_events.drain()          # query usage still being written
         await dispose_engine()
         logger.info("retrieval_service.shutdown.complete")

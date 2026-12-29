@@ -2,13 +2,25 @@ from functools import lru_cache
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.ingestion.tokenization import TIKTOKEN_PREFIX, TiktokenCounter
 
 logger = get_logger(__name__)
 
 _WORDS_PER_TOKEN = 0.75  # only used when the tokenizer cannot be loaded
 
 
+_warmed_tiktoken: set[str] = set()
+
+
 def _load(local_only: bool):
+    tokenizer_id = settings.TOKEN_COUNT_TOKENIZER_ID
+    if tokenizer_id.startswith(TIKTOKEN_PREFIX):
+        # tiktoken has no "cache only" mode, so a query only uses an encoding that warm() has already loaded
+        if local_only and tokenizer_id not in _warmed_tiktoken:
+            raise LookupError("tiktoken encoding not loaded yet")
+        counter = TiktokenCounter(tokenizer_id)
+        _warmed_tiktoken.add(tokenizer_id)
+        return counter
     from huggingface_hub import hf_hub_download
     from tokenizers import Tokenizer
 
@@ -51,4 +63,6 @@ def count(text: str) -> int:
     tok = _tokenizer()
     if tok is None:
         return max(1, int(len(text.split()) / _WORDS_PER_TOKEN))
+    if isinstance(tok, TiktokenCounter):
+        return tok.count(text)
     return len(tok.encode(text, add_special_tokens=False).ids)

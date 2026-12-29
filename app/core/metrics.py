@@ -21,6 +21,16 @@ search_degraded_total = Counter(
     ["engine"],
 )
 
+embedding_fallback_total = Counter(
+    "retrieval_embedding_fallback_total",
+    "Queries answered by keyword search alone because the query could not be embedded",
+    ["reason"],
+)
+
+usage_metered_total = Counter("retrieval_usage_metered_total", "usage.metered events written to the outbox", ["feature"])
+usage_metering_failures_total = Counter(
+    "retrieval_usage_metering_failures_total", "usage.metered events that could not be written to the outbox (billed, not recorded)", ["feature"])
+
 query_latency_histogram = Histogram(
     "retrieval_query_latency_seconds",
     "End-to-end GetRelevantChunks latency, servicer's own timer (HLD §24)",

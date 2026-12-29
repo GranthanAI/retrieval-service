@@ -87,9 +87,47 @@ class WordTokenCounter:
         return [" ".join(words[i:i + per]) for i in range(0, len(words), per)]
 
 
+TIKTOKEN_PREFIX = "tiktoken:"
+
+
+class TiktokenCounter:
+    """Counts with a tiktoken encoding ("tiktoken:<encoding>", the OpenAI embedding models). tiktoken downloads an encoding on first
+    use into TIKTOKEN_CACHE_DIR; the Docker image has it baked in."""
+
+    def __init__(self, tokenizer_id: str) -> None:
+        import tiktoken
+
+        self._enc = tiktoken.get_encoding(tokenizer_id.removeprefix(TIKTOKEN_PREFIX))
+        self.name = tokenizer_id
+
+    def count(self, text: str) -> int:
+        # encode_ordinary: a document containing "<|endoftext|>" is text, not a special token
+        return len(self._enc.encode_ordinary(text)) if text else 0
+
+    def split(self, text: str, max_tokens: int) -> list[str]:
+        pieces: list[str] = []
+        pos = 0
+        while pos < len(text):
+            window = text[pos:pos + max_tokens * 8]          # never re-encode the whole rest of a huge paragraph
+            ids = self._enc.encode_ordinary(window)
+            cut = len(window)
+            if len(ids) > max_tokens:
+                cut = self._enc.decode_with_offsets(ids)[1][max_tokens]     # where the first token over the limit starts
+                while cut > 1 and self.count(window[:cut].strip()) > max_tokens:   # a cut can re-tokenise a little longer
+                    cut -= max(1, cut // 20)
+            cut = max(1, cut)
+            piece = window[:cut].strip()
+            if piece:
+                pieces.append(piece)
+            pos += cut
+        return pieces
+
+
 @lru_cache(maxsize=4)
 def load_counter(tokenizer_id: str) -> TokenCounter:
     try:
+        if tokenizer_id.startswith(TIKTOKEN_PREFIX):
+            return TiktokenCounter(tokenizer_id)
         return HfTokenCounter(tokenizer_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("tokenization.fallback_to_word_estimate", tokenizer=tokenizer_id, error=str(exc))

@@ -6,10 +6,11 @@ import structlog
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.clients.embedding_client import EmbeddingClient
-from app.core import metrics
+from app.core import metrics, usage
 from app.core.config import settings
 from app.core.enums import IngestionStatus, StageStatus
 from app.core.logging import get_logger
+from app.events import usage_events
 from app.ingestion import build, downloader
 from app.ingestion import transcript as transcript_module
 from app.ingestion import parser as parser_module
@@ -86,6 +87,16 @@ async def _fail(
     metrics.ingestion_jobs_total.labels(status=IngestionStatus.FAILED.value).inc()
 
 
+async def _embed_and_meter(session_factory: async_sessionmaker, embedding_client: EmbeddingClient, chunks: list, owner_id) -> list:
+    """Embeds one document's chunks and records ONE usage.metered event for all its batches, also when a later batch fails
+    (the earlier ones were billed). Nothing is recorded for a local model."""
+    with usage.collect() as tally:
+        try:
+            return await embed_batch(embedding_client, chunks)
+        finally:
+            await usage_events.record(session_factory, str(owner_id), usage_events.INGEST, tally)
+
+
 async def _run(
     session_factory: async_sessionmaker,
     document_id: UUID,
@@ -157,7 +168,7 @@ async def _run(
 
     try:
         with metrics.ingestion_stage_duration_seconds.labels(stage="embed").time():
-            vectors = await embed_batch(embedding_client, chunks)
+            vectors = await _embed_and_meter(session_factory, embedding_client, chunks, owner_id)
     except Exception as exc:
         # No partial index writes are possible without embeddings — this is
         # the one stage that isn't independently retriable per-target like
@@ -294,7 +305,7 @@ async def _recover(
         return
 
     try:
-        vectors = await embed_batch(embedding_client, chunks)
+        vectors = await _embed_and_meter(session_factory, embedding_client, chunks, owner_id)
     except Exception as exc:
         logger.warning("orchestrator.recovery_embedding_failed", document_id=str(document_id), error=str(exc))
         return

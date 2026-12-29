@@ -63,6 +63,9 @@ docker run --rm --env-file retrieval.env --network <network> retrieval-service p
 
 All of these are safe to re-run. `scripts/generation.py activate` is not available in the image: its benchmark gate needs `evaluation/` and the `eval` dependencies, so run it from a checkout.
 
+The image installs the CPU build of PyTorch (`--group torch-cpu`); a local `uv sync` installs what PyPI ships for your
+platform, as before. For the OpenAI embedding model see `docs/configuration.md`, "Production: text-embedding-3-small".
+
 ### Ports (local dev)
 
 | Service | Port(s) |

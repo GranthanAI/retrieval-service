@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0f\x65mbedding.proto\x12\x0c\x65mbedding.v1\" \n\x10\x45mbeddingRequest\x12\x0c\n\x04text\x18\x01 \x01(\t\"H\n\x11\x45mbeddingResponse\x12\r\n\x05model\x18\x01 \x01(\t\x12\x11\n\tdimension\x18\x02 \x01(\x05\x12\x11\n\tembedding\x18\x03 \x03(\x02\"&\n\x15\x42\x61tchEmbeddingRequest\x12\r\n\x05texts\x18\x01 \x03(\t\"i\n\x16\x42\x61tchEmbeddingResponse\x12\r\n\x05model\x18\x01 \x01(\t\x12\x11\n\tdimension\x18\x02 \x01(\x05\x12-\n\nembeddings\x18\x03 \x03(\x0b\x32\x19.embedding.v1.FloatVector\"\x1d\n\x0b\x46loatVector\x12\x0e\n\x06values\x18\x01 \x03(\x02\"\x12\n\x10ModelInfoRequest\"w\n\x11ModelInfoResponse\x12\r\n\x05model\x18\x01 \x01(\t\x12\x11\n\tdimension\x18\x02 \x01(\x05\x12\x16\n\x0emax_seq_length\x18\x03 \x01(\x05\x12\x14\n\x0ctokenizer_id\x18\x04 \x01(\t\x12\x12\n\nnormalized\x18\x05 \x01(\x08\"?\n\rRerankRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12\x10\n\x08passages\x18\x02 \x03(\t\x12\r\n\x05model\x18\x03 \x01(\t\"/\n\x0eRerankResponse\x12\r\n\x05model\x18\x01 \x01(\t\x12\x0e\n\x06scores\x18\x02 \x03(\x02\x32\xdf\x02\n\x10\x45mbeddingService\x12T\n\x11GenerateEmbedding\x12\x1e.embedding.v1.EmbeddingRequest\x1a\x1f.embedding.v1.EmbeddingResponse\x12_\n\x12GenerateEmbeddings\x12#.embedding.v1.BatchEmbeddingRequest\x1a$.embedding.v1.BatchEmbeddingResponse\x12O\n\x0cGetModelInfo\x12\x1e.embedding.v1.ModelInfoRequest\x1a\x1f.embedding.v1.ModelInfoResponse\x12\x43\n\x06Rerank\x12\x1b.embedding.v1.RerankRequest\x1a\x1c.embedding.v1.RerankResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0f\x65mbedding.proto\x12\x0c\x65mbedding.v1\" \n\x10\x45mbeddingRequest\x12\x0c\n\x04text\x18\x01 \x01(\t\"t\n\x11\x45mbeddingResponse\x12\r\n\x05model\x18\x01 \x01(\t\x12\x11\n\tdimension\x18\x02 \x01(\x05\x12\x11\n\tembedding\x18\x03 \x03(\x02\x12\x19\n\x0ctotal_tokens\x18\x04 \x01(\x05H\x00\x88\x01\x01\x42\x0f\n\r_total_tokens\"&\n\x15\x42\x61tchEmbeddingRequest\x12\r\n\x05texts\x18\x01 \x03(\t\"\x95\x01\n\x16\x42\x61tchEmbeddingResponse\x12\r\n\x05model\x18\x01 \x01(\t\x12\x11\n\tdimension\x18\x02 \x01(\x05\x12-\n\nembeddings\x18\x03 \x03(\x0b\x32\x19.embedding.v1.FloatVector\x12\x19\n\x0ctotal_tokens\x18\x04 \x01(\x05H\x00\x88\x01\x01\x42\x0f\n\r_total_tokens\"\x1d\n\x0b\x46loatVector\x12\x0e\n\x06values\x18\x01 \x03(\x02\"\x12\n\x10ModelInfoRequest\"w\n\x11ModelInfoResponse\x12\r\n\x05model\x18\x01 \x01(\t\x12\x11\n\tdimension\x18\x02 \x01(\x05\x12\x16\n\x0emax_seq_length\x18\x03 \x01(\x05\x12\x14\n\x0ctokenizer_id\x18\x04 \x01(\t\x12\x12\n\nnormalized\x18\x05 \x01(\x08\"?\n\rRerankRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12\x10\n\x08passages\x18\x02 \x03(\t\x12\r\n\x05model\x18\x03 \x01(\t\"/\n\x0eRerankResponse\x12\r\n\x05model\x18\x01 \x01(\t\x12\x0e\n\x06scores\x18\x02 \x03(\x02\x32\xdf\x02\n\x10\x45mbeddingService\x12T\n\x11GenerateEmbedding\x12\x1e.embedding.v1.EmbeddingRequest\x1a\x1f.embedding.v1.EmbeddingResponse\x12_\n\x12GenerateEmbeddings\x12#.embedding.v1.BatchEmbeddingRequest\x1a$.embedding.v1.BatchEmbeddingResponse\x12O\n\x0cGetModelInfo\x12\x1e.embedding.v1.ModelInfoRequest\x1a\x1f.embedding.v1.ModelInfoResponse\x12\x43\n\x06Rerank\x12\x1b.embedding.v1.RerankRequest\x1a\x1c.embedding.v1.RerankResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,21 +34,21 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_EMBEDDINGREQUEST']._serialized_start=33
   _globals['_EMBEDDINGREQUEST']._serialized_end=65
   _globals['_EMBEDDINGRESPONSE']._serialized_start=67
-  _globals['_EMBEDDINGRESPONSE']._serialized_end=139
-  _globals['_BATCHEMBEDDINGREQUEST']._serialized_start=141
-  _globals['_BATCHEMBEDDINGREQUEST']._serialized_end=179
-  _globals['_BATCHEMBEDDINGRESPONSE']._serialized_start=181
-  _globals['_BATCHEMBEDDINGRESPONSE']._serialized_end=286
-  _globals['_FLOATVECTOR']._serialized_start=288
-  _globals['_FLOATVECTOR']._serialized_end=317
-  _globals['_MODELINFOREQUEST']._serialized_start=319
-  _globals['_MODELINFOREQUEST']._serialized_end=337
-  _globals['_MODELINFORESPONSE']._serialized_start=339
-  _globals['_MODELINFORESPONSE']._serialized_end=458
-  _globals['_RERANKREQUEST']._serialized_start=460
-  _globals['_RERANKREQUEST']._serialized_end=523
-  _globals['_RERANKRESPONSE']._serialized_start=525
-  _globals['_RERANKRESPONSE']._serialized_end=572
-  _globals['_EMBEDDINGSERVICE']._serialized_start=575
-  _globals['_EMBEDDINGSERVICE']._serialized_end=926
+  _globals['_EMBEDDINGRESPONSE']._serialized_end=183
+  _globals['_BATCHEMBEDDINGREQUEST']._serialized_start=185
+  _globals['_BATCHEMBEDDINGREQUEST']._serialized_end=223
+  _globals['_BATCHEMBEDDINGRESPONSE']._serialized_start=226
+  _globals['_BATCHEMBEDDINGRESPONSE']._serialized_end=375
+  _globals['_FLOATVECTOR']._serialized_start=377
+  _globals['_FLOATVECTOR']._serialized_end=406
+  _globals['_MODELINFOREQUEST']._serialized_start=408
+  _globals['_MODELINFOREQUEST']._serialized_end=426
+  _globals['_MODELINFORESPONSE']._serialized_start=428
+  _globals['_MODELINFORESPONSE']._serialized_end=547
+  _globals['_RERANKREQUEST']._serialized_start=549
+  _globals['_RERANKREQUEST']._serialized_end=612
+  _globals['_RERANKRESPONSE']._serialized_start=614
+  _globals['_RERANKRESPONSE']._serialized_end=661
+  _globals['_EMBEDDINGSERVICE']._serialized_start=664
+  _globals['_EMBEDDINGSERVICE']._serialized_end=1015
 # @@protoc_insertion_point(module_scope)

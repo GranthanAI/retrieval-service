@@ -85,6 +85,86 @@ Two safeguards:
 
 The benchmark can also compare models without touching any index: `python -m evaluation.run --real --embedding-model <id> --query-prefix ...`.
 
+## Production: text-embedding-3-small (768 dimensions)
+
+Local `all-MiniLM-L6-v2` (384) stays the development default. The provider itself is configured in embedding-service
+(`EMBEDDING_PROVIDER=openai`, `OPENAI_API_KEY`; see its `reports/openai-embeddings.md`). **None of this has been run against a real
+OpenAI key.**
+
+Variables for retrieval-service (api and worker):
+
+```
+EMBEDDING_MODEL_EXPECTED=text-embedding-3-small
+EMBEDDING_DIMENSION_EXPECTED=768
+EMBEDDING_QUERY_TIMEOUT_SECONDS=1.0      # per attempt
+EMBEDDING_RETRY_ATTEMPTS=1               # 2 attempts
+QUERY_PIPELINE_DEADLINE_SECONDS=3.0
+RETRIEVAL_CALLER_DEADLINE_SECONDS=4.0    # = llm-service RETRIEVAL_GRPC_DEADLINE_MS=4000
+RERANK_ENABLED=false                     # the openai embedding-service has no reranker
+```
+
+The timeouts nest: 2 x 1.0 s embedding + 0.5 s keyword search < 3.0 s pipeline < 4.0 s caller. The service warns at startup
+(`lifespan.timeouts_do_not_nest`) when they do not. When the query cannot be embedded it is answered from keywords alone
+(`EMBEDDING_FAILURE_FALLBACK_BM25`), counted in `retrieval_embedding_fallback_total{reason}`.
+
+The tokenizer is `tiktoken:cl100k_base` (from `GetModelInfo`), baked into the Docker image (`TIKTOKEN_CACHE_DIR`). Chunks stay as
+small as today: `CHUNK_MODEL_LIMIT_TOKENS=256`, although the model reads 8191. `TOKEN_COUNT_TOKENIZER_ID` (the `max_tokens` budget
+of a response) stays MiniLM's.
+
+Billed tokens are published as `usage.metered` (billing-service prices the model): one event per document for indexing, one per
+query, through the outbox. **A worker (`DEPLOYMENT_MODE=worker` or `all`) must be running to publish them.** `make reindex` prints
+its tokens instead (operator cost).
+
+### Order for an empty production
+
+1. billing-service: deploy and `python -m billing.cli pricing seed`.
+2. embedding-service in openai mode.
+3. retrieval-service with the variables above, then, in the image and before the first start: `alembic upgrade head`,
+   `python scripts/provision_milvus_collection.py` (creates the collection with `EMBEDDING_DIMENSION_EXPECTED` = 768) and
+   `python scripts/provision_opensearch_index.py`. If the Milvus collection name is already taken by 384-dimension vectors, set a
+   new `MILVUS_COLLECTION_NAME`; the service refuses to start on a dimension mismatch and never alters a collection.
+4. Start the api and worker.
+
+This gives generation 1 (chunker v1). If you want the chunker of a later generation, follow the next section on the empty store
+before the first upload (the benchmark gate then makes billed calls).
+
+### Order with existing data
+
+Vectors of two models cannot share an index, so this builds a new generation next to the old one. `N` = the next unused
+generation number (`make generation-status`). Do it from a checkout (`uv sync --group eval`): activation runs the benchmark.
+
+1. billing-service deployed and price-seeded.
+2. Start a **second** embedding-service in openai mode (another port). The running one stays on MiniLM.
+3. `make generation-bootstrap` (only if no generation is registered yet).
+4. `make generation-create GENERATION=2 ARGS="--embedding-model text-embedding-3-small --embedding-dimension 768"`
+5. `EMBEDDING_SERVICE_GRPC_TARGET=<second> make reindex GENERATION=2` (billed; prints the tokens). Re-run it until every
+   READY document is covered; documents uploaded meanwhile go to the old generation only, so pause uploads or run it again.
+6. `EMBEDDING_SERVICE_GRPC_TARGET=<second> EMBEDDING_QUERY_TIMEOUT_SECONDS=10 make activate GENERATION=2 ARGS="--candidate-via-service --dry-run"`,
+   then without `--dry-run`. The active side is embedded locally, the candidate through the second service (billed). It refuses
+   if the new generation scores worse on the benchmark.
+7. Immediately set the production variables above, point `EMBEDDING_SERVICE_GRPC_TARGET` at the openai service (or switch the
+   first one to openai; memory-service shares it, see its own migration) and restart api and workers. Between the activation and
+   the restart, queries are answered from keywords only and new uploads fail with a model mismatch: keep uploads paused.
+
+Rollback: restore the old variables and embedding-service, then `make activate GENERATION=1 ARGS="--active-via-service"`. It
+needs every READY document in generation 1 (re-index those added after the switch) **and the same benchmark gate applies**: if
+MiniLM scores below the OpenAI generation it is refused, and there is no force flag. Decide this before switching.
+
+### Similarity settings that depend on the model
+
+| Setting (override key) | Value | What it compares | Status |
+|---|---|---|---|
+| `MMR_RELEVANCE_FLOOR` (`mmr_relevance_floor`) | 0.5 | a candidate's RRF score, min-max normalised within the pool (not a cosine; the dense ranks behind it come from the model). Also gates the per-file picks | **calibrate** |
+| `MMR_LAMBDA` (`mmr_lambda`) | 0.7 | weight of that relevance against the chunk-to-chunk **cosine** of the embeddings | **calibrate** |
+| `DEDUPE_JACCARD_THRESHOLD` | 0.9 | word-3-shingle overlap of two chunk texts | model-independent |
+| `HEADING_MATCH_BOOST` | 1.0 | not a threshold: a word-pair match between query and heading | model-independent |
+| `RERANK_COVERAGE_THRESHOLDS` | empty | reranker score, already per reranker model | unused without a reranker |
+| `COVERAGE_RANK_STRONG_MIN` / `WEAK_MIN` | 0.55 / 0.30 | the best candidate's rank-based score; signal is off | ranks only |
+| request `min_relevance_score` | caller's (llm-service sends 0) | reranker score only | unused without a reranker |
+
+Override with `EMBEDDING_SIMILARITY_OVERRIDES={"text-embedding-3-small": {"mmr_lambda": <n>}}`. No values are set: calibrating
+them needs an API key and the benchmark.
+
 ## Docling (PDF, Word, PowerPoint, Excel, HTML)
 
 | Setting | Default | Effect |

@@ -6,14 +6,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.clients.embedding_client import EmbeddingClient
 from app.clients.file_service_client import FileServiceClient
-from app.core import metrics
+from app.core import metrics, usage
 from app.core.config import settings
 from app.core.enums import RetrievalScope
 from app.core.logging import get_logger
 from app.core.enums import IngestionStatus
 from app.grpc.retrieval_pb2 import Coverage, GetRelevantChunksRequest, GetRelevantChunksResponse, RetrievalStatus
+from app.events import usage_events
 from app.query import (
-    bm25_search, candidate_embeddings, coverage, dedupe, dense_search, fusion, mmr, response_mapper, scope_guard, tokens)
+    bm25_search, candidate_embeddings, coverage, dedupe, dense_search, fusion, mmr, response_mapper, scope_guard, thresholds, tokens)
 from app.query.scoring import FusedCandidate
 from app.repositories.document_current_version_repository import DocumentCurrentVersionRepository
 from app.repositories.ingestion_job_repository import IngestionJobRepository
@@ -126,15 +127,19 @@ async def run(
     # one; the keyword leg always uses `query`. The keyword leg needs no vector, so an embedding failure degrades to BM25-only.
     dense_text = request.dense_query if (request.HasField("dense_query") and request.dense_query.strip()) else request.query
     query_vector = None
-    try:
-        query_vector = await embedding_client.embed_query(dense_text)
-    except Exception as exc:
-        logger.warning("pipeline.query_embedding_failed", error=str(exc))
-        if not settings.EMBEDDING_FAILURE_FALLBACK_BM25:
-            done(RetrievalStatus.UNAVAILABLE, "query_embedding_failed", ready=len(current_versions))
-            return response_mapper.empty_response(
-                request.trace_id, RetrievalStatus.UNAVAILABLE, "the query could not be embedded", **counts
-            )
+    with usage.collect() as tally:
+        try:
+            query_vector = await embedding_client.embed_query(dense_text)
+        except Exception as exc:
+            logger.warning("pipeline.query_embedding_failed", error=str(exc))
+            if not settings.EMBEDDING_FAILURE_FALLBACK_BM25:
+                done(RetrievalStatus.UNAVAILABLE, "query_embedding_failed", ready=len(current_versions))
+                return response_mapper.empty_response(
+                    request.trace_id, RetrievalStatus.UNAVAILABLE, "the query could not be embedded", **counts
+                )
+            metrics.embedding_fallback_total.labels(reason=_failure_reason(exc)).inc()
+        finally:
+            usage_events.record_in_background(session_factory, request.user_id, usage_events.QUERY, tally)
     clock.lap("embed")
 
     # 4. Dense + BM25 search (+ the previous turn's chunks), concurrently — degradation matrix (LLD §7.2)
@@ -188,11 +193,12 @@ async def run(
         pool = fused[: settings.RERANK_TOP_N if reranked else settings.MMR_CANDIDATE_POOL_SIZE]
         embeddings = await candidate_embeddings.fetch(milvus_repository, [c.chunk_id for c in pool])
         mmr.normalise_relevance(pool)
-        floor = settings.MMR_RELEVANCE_FLOOR
+        floor = thresholds.value("mmr_relevance_floor", settings.MMR_RELEVANCE_FLOOR)
+        lambda_ = thresholds.value("mmr_lambda", settings.MMR_LAMBDA)
         reserved: list = []
         if settings.BALANCE_ACROSS_FILES and len(current_versions) >= 2:
             reserved = mmr.best_per_file(pool, floor, top_k)
-        selected = mmr.select(pool, embeddings, k=top_k, lambda_=settings.MMR_LAMBDA, relevance_floor=floor, seed=reserved)
+        selected = mmr.select(pool, embeddings, k=top_k, lambda_=lambda_, relevance_floor=floor, seed=reserved)
         mode = "ok"
     clock.lap("select")
 
@@ -215,6 +221,12 @@ async def run(
     _feedback(request, sorted_selected, clock, coverage_value, top_score, reranked, bool(previous_hits))
     return response_mapper.to_proto(sorted_selected, request.trace_id, **counts, top_score=top_score, coverage=coverage_value,
                                     score_of=_order)
+
+
+def _failure_reason(exc: Exception) -> str:
+    """The gRPC status name when there is one (DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED, ...), else the exception's class."""
+    code = getattr(exc, "code", None)
+    return code().name if callable(code) else type(exc).__name__
 
 
 class _Clock:

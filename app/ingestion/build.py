@@ -46,6 +46,12 @@ async def ensure_model_profile(client: EmbeddingClient) -> ModelProfile:
     return profile
 
 
+def _model_limit() -> int:
+    """The token limit chunks are sized for: the model's own, but never above CHUNK_MODEL_LIMIT_TOKENS (a model that reads 8191
+    tokens must not make chunks grow: retrieval precision and the answer's token budget were tuned on small chunks)."""
+    return min(runtime.profile.max_seq_length, settings.CHUNK_MODEL_LIMIT_TOKENS)
+
+
 def chunk_parsed(parsed: ParsedDocument, filename: str, info: GenerationInfo) -> list[Chunk]:
     if info.chunker_version == "1":
         return chunker.chunk(parsed)
@@ -55,7 +61,7 @@ def chunk_parsed(parsed: ParsedDocument, filename: str, info: GenerationInfo) ->
             "call build.ensure_model_profile() at startup"
         )
     # A contextual generation reserves room in every chunk for the description written afterwards (contextualize()).
-    return chunker_v2.chunk_v2(parsed, filename, runtime.counter, runtime.profile.max_seq_length - contextual.reserve_tokens(info))
+    return chunker_v2.chunk_v2(parsed, filename, runtime.counter, _model_limit() - contextual.reserve_tokens(info))
 
 
 _writer: contextual.ContextWriter | None = None
@@ -82,7 +88,7 @@ async def contextualize(chunks: list[Chunk], filename: str, parsed: ParsedDocume
         except RuntimeError as exc:
             logger.warning("build.contextual_writer_unavailable", error=str(exc))
             return 0
-    return await contextual.add_context(chunks, filename, parsed, writer, runtime.counter, runtime.profile.max_seq_length)
+    return await contextual.add_context(chunks, filename, parsed, writer, runtime.counter, _model_limit())
 
 
 def make_records(

@@ -25,7 +25,10 @@ async def _publish_batch(db: AsyncSession, producer: AIOKafkaProducer) -> int:
     rows = await OutboxRepository.fetch_unprocessed_for_update(db, limit=settings.OUTBOX_BATCH_SIZE)
     for row in rows:
         message = json.dumps(row.payload).encode("utf-8")
-        await producer.send_and_wait(row.topic, message)
+        if row.topic == settings.KAFKA_TOPIC_USAGE_METERED:
+            await producer.send_and_wait(row.topic, message, key=row.payload["user_id"].encode("utf-8"))    # billing: key = user_id
+        else:
+            await producer.send_and_wait(row.topic, message)
         await OutboxRepository.mark_processed(db, row)
     await db.commit()
     return len(rows)

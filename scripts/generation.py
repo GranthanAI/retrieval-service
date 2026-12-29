@@ -19,6 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # so `uv r
 from sqlalchemy import select
 
 from app.clients.embedding_client import EmbeddingClient
+from app.core import usage
 from app.core.config import settings
 from app.core.enums import IngestionStatus
 from app.db.session import get_session_factory
@@ -182,10 +183,12 @@ async def cmd_reindex(args) -> int:
                 failures.append(f"{doc} v{job.content_version}: {type(exc).__name__}: {exc}")
                 print(f"  FAIL {doc} v{job.content_version}: {type(exc).__name__}")
 
-    with generations.use(info):                       # every task below inherits it: embedding checks and writes both target generation N
+    with generations.use(info), usage.collect() as tally:  # every task below inherits it: embedding checks and writes both target generation N
         await asyncio.gather(*(one(j) for j in jobs))
     await embedding_client.close()
     print(f"done: {len(jobs) - len(failures)} indexed, {len(failures)} failed")
+    for model, tokens in tally.items():                  # an operator's migration: printed, never billed to users
+        print(f"billed embedding tokens: {tokens} ({model})")
     for f in failures:
         print("  -", f)
     return 1 if failures else 0
@@ -196,12 +199,13 @@ def hf_model_id(recorded: str) -> str:
     return recorded if "/" in recorded else f"sentence-transformers/{recorded}"
 
 
-async def _benchmark_gate(active: GenerationInfo, candidate: GenerationInfo, prefixes: dict[str, tuple[str, str]]) -> tuple[bool, list[str]]:
+async def _benchmark_gate(active: GenerationInfo, candidate: GenerationInfo, prefixes: dict[str, tuple[str, str]],
+                          via_service: frozenset[str] = frozenset()) -> tuple[bool, list[str]]:
     """The candidate must be at least as good as the active generation on BOTH sets for Recall@5, MRR@10 and nDCG@10. Each generation is
     evaluated with ITS OWN embedding model (from the generation record) and its own query/passage prefixes (`prefixes[label]`, from the
     command line: the embedding-service owns those settings, so the registry cannot know them)."""
     from evaluation import harness, metrics
-    from evaluation.embedders import RealEmbedder
+    from evaluation.embedders import RealEmbedder, ServiceEmbedder
     from evaluation.heldout import HELDOUT
     from evaluation.questions import QUESTIONS
 
@@ -212,7 +216,11 @@ async def _benchmark_gate(active: GenerationInfo, candidate: GenerationInfo, pre
     results = {}
     for label, info in (("active", active), ("candidate", candidate)):
         q_prefix, p_prefix = prefixes[label]
-        embedder = RealEmbedder(hf_model_id(info.embedding_model), q_prefix, p_prefix)
+        if label in via_service:          # a remote model cannot be loaded here: ask the embedding-service that serves it
+            with generations.use(info):
+                embedder = await ServiceEmbedder.connect(EmbeddingClient())
+        else:
+            embedder = RealEmbedder(hf_model_id(info.embedding_model), q_prefix, p_prefix)
         print(f"  {label}: generation {info.generation}, embedding model {info.embedding_model} (query prefix {q_prefix!r}, passage prefix {p_prefix!r})")
         gen = 1 if info.chunker_version == "1" else (3 if info.chunker_version == "2+ctx" else 2)
         out, _, _ = await harness.run_benchmark(embedder, stores, {"main": QUESTIONS, "heldout": HELDOUT}, generation=gen)
@@ -247,7 +255,8 @@ async def cmd_activate(args) -> int:
         return 1
     print(f"coverage ok: all {len(expected)} READY current versions are in generation {n}. Benchmark gate (generation {n} vs active {current.generation}):")
     prefixes = {"active": (args.active_query_prefix, args.active_passage_prefix), "candidate": (args.candidate_query_prefix, args.candidate_passage_prefix)}
-    passed, problems = await _benchmark_gate(to_info(current), to_info(row), prefixes)
+    via_service = frozenset(who for who in ("active", "candidate") if getattr(args, f"{who}_via_service"))
+    passed, problems = await _benchmark_gate(to_info(current), to_info(row), prefixes, via_service)
     if not passed:
         print("REFUSED: generation", n, "is worse than the active generation on:\n  " + "\n  ".join(problems))
         return 1
@@ -316,6 +325,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "activate":
             p.add_argument("--dry-run", action="store_true", help="run every check but do not switch")
             for who in ("active", "candidate"):
+                p.add_argument(f"--{who}-via-service", action="store_true",
+                               help=f"embed the {who} generation's benchmark through EMBEDDING_SERVICE_GRPC_TARGET (remote models; billed)")
                 for kind in ("query", "passage"):
                     p.add_argument(f"--{who}-{kind}-prefix", default="", help=f"{kind} prefix the {who} generation's embedding model expects (e5: '{kind}: ')")
         if name == "drop":

@@ -213,3 +213,32 @@ async def test_ids_are_deduplicated_in_counts():
     d = str(uuid.uuid4())
     r = await _run(_req([d, d, d]), files=_Files(authorized=[]))
     assert r.requested_count == 1
+
+
+async def test_embedding_failure_answers_from_keywords_and_is_counted(monkeypatch):
+    from app.core import metrics
+
+    _patch_state(monkeypatch, versions={"d1": 1}, jobs={"d1": ("READY", 4)})
+    hit = BM25SearchHit(chunk_id="c1", score=5, document_id="d1", filename="a.pdf", content="the code is X")
+    counter = metrics.embedding_fallback_total.labels(reason="RuntimeError")
+    before = counter._value.get()
+    r = await _run(_req(["d1"]), embed=_Embed(fail=True), search=_Search(hits=[hit]))
+    assert _name(r) == "OK" and [c.chunk_id for c in r.chunks] == ["c1"]
+    assert counter._value.get() == before + 1
+
+
+async def test_a_billed_query_is_metered_once_for_its_user(monkeypatch):
+    from app.core import usage
+    from app.events import usage_events
+    from app.grpc import embedding_pb2
+
+    class _Billed(_Embed):
+        async def embed_query(self, text):
+            usage.add(embedding_pb2.EmbeddingResponse(model="text-embedding-3-small", total_tokens=5))
+            return [0.1, 0.2]
+
+    calls = []
+    monkeypatch.setattr(usage_events, "record_in_background", lambda session, user, feature, tally: calls.append((user, feature, dict(tally))))
+    _patch_state(monkeypatch, versions={"d1": 1}, jobs={"d1": ("READY", 4)})
+    await _run(_req(["d1"]), embed=_Billed())
+    assert calls == [("u1", "retrieval.query", {"text-embedding-3-small": 5})]

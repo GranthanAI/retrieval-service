@@ -1,6 +1,6 @@
 import grpc
 
-from app.core import metrics
+from app.core import metrics, usage
 from app.core.config import settings
 from app.core.exceptions import EmbeddingModelMismatchError
 from app.core.logging import get_logger
@@ -77,6 +77,7 @@ class EmbeddingClient:
         for attempt in range(settings.EMBEDDING_RETRY_ATTEMPTS + 1):
             try:
                 response = await stub.GenerateEmbedding(request, timeout=settings.EMBEDDING_QUERY_TIMEOUT_SECONDS)
+                usage.add(response)          # before the model check: the call was billed either way
                 _assert_model_matches(response.model, response.dimension)
                 return list(response.embedding)
             except EmbeddingModelMismatchError:
@@ -109,6 +110,7 @@ class EmbeddingClient:
                     response = await stub.GenerateEmbeddings(
                         request, timeout=settings.EMBEDDING_INGESTION_TIMEOUT_SECONDS
                     )
+                    usage.add(response)
                     _assert_model_matches(response.model, response.dimension)
                     vectors.extend(list(v.values) for v in response.embeddings)
                     break

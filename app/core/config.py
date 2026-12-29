@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     KAFKA_TOPIC_PROCESSING_STARTED: str = "file.processing.started"
     KAFKA_TOPIC_PROCESSING_COMPLETED: str = "file.processing.completed"
     KAFKA_TOPIC_PROCESSING_FAILED: str = "file.processing.failed"
+    # billing's cost-only topic: written only when the embedding provider bills tokens (local models never do)
+    KAFKA_TOPIC_USAGE_METERED: str = "usage.metered"
     OUTBOX_BATCH_SIZE: int = 50
     OUTBOX_POLL_INTERVAL_SECONDS: float = 1.0
 
@@ -61,6 +63,9 @@ class Settings(BaseSettings):
     EMBEDDING_INGESTION_TIMEOUT_SECONDS: float = 20.0
     EMBEDDING_QUERY_TIMEOUT_SECONDS: float = 0.4
     EMBEDDING_RETRY_ATTEMPTS: int = 2
+    # Per embedding model values of the similarity settings (MMR_LAMBDA, MMR_RELEVANCE_FLOOR): JSON
+    # {"<model>": {"mmr_lambda": x, "mmr_relevance_floor": y}}. A model or key that is absent uses the setting itself.
+    EMBEDDING_SIMILARITY_OVERRIDES: str = "{}"
 
     # --- File Service permission-check client (HLD §16.2) ---
     # REST, not gRPC — File Service is a FastAPI/HTTP service (no gRPC
@@ -185,6 +190,9 @@ class Settings(BaseSettings):
     # does not know); falls back to a words/0.75 estimate, with a warning, if it cannot be loaded.
     TOKEN_COUNT_TOKENIZER_ID: str = "sentence-transformers/all-MiniLM-L6-v2"
     QUERY_PIPELINE_DEADLINE_SECONDS: float = 1.8
+    # What the caller (llm-service: RETRIEVAL_GRPC_DEADLINE_MS, else GRPC_DEADLINE_MS) waits for. Used only for the startup warning
+    # when the timeouts do not nest; it changes no behaviour.
+    RETRIEVAL_CALLER_DEADLINE_SECONDS: float = 2.0
 
     # --- Ingestion pipeline tuning ---
     # --- Parsing: which files are read and how much work one file may cause ---
@@ -207,6 +215,9 @@ class Settings(BaseSettings):
     CHUNK_TARGET_TOKENS_V2: int = 200
     CHUNK_OVERLAP_TOKENS_V2: int = 30
     CHUNK_MAX_MARGIN_V2: int = 16
+    # Upper bound on the model limit chunks are sized for (256 = all-MiniLM-L6-v2). A model with a larger max_seq_length does not
+    # make chunks bigger.
+    CHUNK_MODEL_LIMIT_TOKENS: int = 256
     RECONCILIATION_ENABLED: bool = True
     RECONCILIATION_INTERVAL_SECONDS: int = 300
 
@@ -228,7 +239,40 @@ class Settings(BaseSettings):
             raise ValueError(f'RERANK_COVERAGE_THRESHOLDS must be JSON like {{"model": {{"weak_min": -9, "strong_min": -4}}}} with weak_min <= strong_min ({exc})') from exc
         return value
 
+    @field_validator("EMBEDDING_SIMILARITY_OVERRIDES")
+    @classmethod
+    def _overrides_are_valid(cls, value: str) -> str:
+        try:
+            table = json.loads(value or "{}")
+            assert isinstance(table, dict)
+            for model, entry in table.items():
+                assert isinstance(entry, dict) and set(entry) <= {"mmr_lambda", "mmr_relevance_floor"}, model
+                assert all(0.0 <= float(v) <= 1.0 for v in entry.values()), model
+        except (ValueError, TypeError, AssertionError) as exc:
+            raise ValueError(
+                'EMBEDDING_SIMILARITY_OVERRIDES must be JSON like {"model": {"mmr_lambda": x, "mmr_relevance_floor": y}} '
+                f"with values from 0 to 1 ({exc})") from exc
+        return value
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+
+def deadline_warnings(s: Settings) -> list[str]:
+    """Timeouts must nest: query embedding (all attempts) plus the keyword search inside the pipeline deadline, so the keyword-only
+    fallback still has time to answer; and the pipeline deadline inside the caller's."""
+    problems = []
+    embedding = s.EMBEDDING_QUERY_TIMEOUT_SECONDS * (s.EMBEDDING_RETRY_ATTEMPTS + 1)
+    if embedding + s.OPENSEARCH_QUERY_TIMEOUT_SECONDS >= s.QUERY_PIPELINE_DEADLINE_SECONDS:
+        problems.append(
+            f"query embedding can take {embedding:g} s (EMBEDDING_QUERY_TIMEOUT_SECONDS x attempts) and the keyword search "
+            f"{s.OPENSEARCH_QUERY_TIMEOUT_SECONDS:g} s, which does not fit in QUERY_PIPELINE_DEADLINE_SECONDS="
+            f"{s.QUERY_PIPELINE_DEADLINE_SECONDS:g}: a slow embedding would time the query out instead of falling back to keywords")
+    if s.QUERY_PIPELINE_DEADLINE_SECONDS >= s.RETRIEVAL_CALLER_DEADLINE_SECONDS:
+        problems.append(
+            f"QUERY_PIPELINE_DEADLINE_SECONDS={s.QUERY_PIPELINE_DEADLINE_SECONDS:g} is not inside the caller's deadline "
+            f"RETRIEVAL_CALLER_DEADLINE_SECONDS={s.RETRIEVAL_CALLER_DEADLINE_SECONDS:g} (llm-service RETRIEVAL_GRPC_DEADLINE_MS): "
+            "the caller would give up first")
+    return problems
 
 
 settings = Settings()

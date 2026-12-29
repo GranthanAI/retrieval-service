@@ -90,3 +90,23 @@ class RealEmbedder:
 
     async def embed_chunks(self, texts: list[str]) -> list[list[float]]:
         return await asyncio.to_thread(self._encode, [self.passage_prefix + t for t in texts]) if texts else []
+
+
+class ServiceEmbedder:
+    """The model a running embedding-service serves (GetModelInfo), for models that cannot be loaded locally (OpenAI). Its calls
+    are billed by the provider."""
+
+    def __init__(self, client, profile) -> None:
+        self._client = client
+        self.name, self.dimension = profile.model, profile.dimension
+        self.max_seq_length, self.tokenizer_id = profile.max_seq_length, profile.tokenizer_id
+
+    @classmethod
+    async def connect(cls, client) -> "ServiceEmbedder":
+        return cls(client, await client.get_model_info())
+
+    async def embed_query(self, text: str) -> list[float]:
+        return await self._client.embed_query(text)
+
+    async def embed_chunks(self, texts: list[str]) -> list[list[float]]:
+        return await self._client.embed_chunks(texts)

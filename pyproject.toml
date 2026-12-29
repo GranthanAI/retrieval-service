@@ -22,6 +22,8 @@ dependencies = [
     "prometheus-client>=0.20.0",
     "httpx>=0.27.0",
     "sentry-sdk>=2.0,<3",
+    # "tiktoken:<encoding>" tokenizers (the OpenAI embedding model)
+    "tiktoken>=0.7.0",
 ]
 
 [dependency-groups]
@@ -34,6 +36,25 @@ dev = [
 eval = [
     "sentence-transformers>=3.0.0",
 ]
+# Which PyTorch docling runs on (exactly one of the two). The default is what PyPI ships for the platform (on Linux: CUDA wheels).
+# The Docker image uses `torch-cpu` instead: the production server has no GPU.
+torch-default = ["torch", "torchvision"]
+# Pinned to the versions the default group locks, so the image runs what development runs.
+torch-cpu = ["torch==2.14.0", "torchvision==0.29.0"]
+
+[tool.uv]
+default-groups = ["dev", "torch-default"]
+conflicts = [[{ group = "torch-default" }, { group = "torch-cpu" }]]
+
+# Only the `torch-cpu` group, only on Linux (PyPI's Windows and macOS wheels are already CPU builds).
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", group = "torch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", group = "torch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
