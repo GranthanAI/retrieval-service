@@ -10,8 +10,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
       - run: uv sync --python 3.12
-      - name: Lint (no linter is configured in this repo: syntax errors and undefined names only)
+      - name: "Lint (no linter is configured in this repo: syntax errors and undefined names only)"
         run: uvx ruff check --select E9,F63,F7,F82 app tests
       - name: Unit tests (tests/integration needs Kafka, Milvus, OpenSearch and Postgres; live_milvus tests need the dev Milvus)
         run: uv run pytest -q tests/unit -m "not live_milvus"
       - run: docker build -t retrieval-service .
+      # A successful build does not prove the image starts, so run it once.
+      - name: Image check (launcher)
+        run: docker run --rm retrieval-service sh -c 'command -v uvicorn && uvicorn --version'
+      - name: Image check (app imports)
+        run: docker run --rm retrieval-service python -c "import app.main"
