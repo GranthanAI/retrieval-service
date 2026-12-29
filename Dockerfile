@@ -42,6 +42,8 @@ COPY --from=builder /app/.venv /app/.venv
 COPY app /app/app
 COPY protos /app/protos
 COPY alembic.ini /app/
+# First-time setup on a new server (README, "First-time setup in a container").
+COPY scripts/provision_milvus_collection.py scripts/provision_opensearch_index.py scripts/generation.py /app/scripts/
 COPY README.md /app/
 
 RUN chown -R appuser:appgroup /app

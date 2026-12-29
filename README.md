@@ -49,6 +49,20 @@ Same root cause as file-service's own note: something other than the `graphgpt-p
 
 `scripts/provision_milvus_collection.py` and `scripts/provision_opensearch_index.py` are one-time infra steps, run manually per environment — **never** imported by `app/` or run as part of pod startup (LLD §13.2). Their schemas land in Phase 2.
 
+### First-time setup in a container
+
+Run these once on a new server, after the database `retrieval_service_db` exists and Postgres, Milvus and OpenSearch are up. `retrieval.env` holds the service's settings (at least `DATABASE_URL`, `MILVUS_HOST`, `MILVUS_PORT`, `OPENSEARCH_HOSTS`) and `<network>` is the Docker network those servers are on.
+
+```bash
+docker run --rm --env-file retrieval.env --network <network> retrieval-service alembic upgrade head
+docker run --rm --env-file retrieval.env --network <network> retrieval-service python scripts/provision_opensearch_index.py
+docker run --rm --env-file retrieval.env --network <network> retrieval-service python scripts/provision_milvus_collection.py
+# Optional: register that index as generation 1 and create the read alias (needed before building a generation 2).
+docker run --rm --env-file retrieval.env --network <network> retrieval-service python scripts/generation.py bootstrap
+```
+
+All of these are safe to re-run. `scripts/generation.py activate` is not available in the image: its benchmark gate needs `evaluation/` and the `eval` dependencies, so run it from a checkout.
+
 ### Ports (local dev)
 
 | Service | Port(s) |
